@@ -17,6 +17,12 @@ const openAPISpecJSON = `{
       "description": "Current Server"
     }
   ],
+  "tags": [
+    {
+      "name": "Listen Together",
+      "description": "In-memory, wire-compatible StreamX party API. These routes use party bearer tokens and the error and message envelope; they do not accept StreamXBot JWTs."
+    }
+  ],
   "components": {
     "securitySchemes": {
       "bearerAuth": {
@@ -28,6 +34,140 @@ const openAPISpecJSON = `{
         "type": "apiKey",
         "name": "X-Guest-Password",
         "in": "header"
+      },
+      "partyBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "party token returned by create or join"
+      }
+    },
+    "schemas": {
+      "PartyError": {
+        "type": "object",
+        "required": ["error", "message"],
+        "properties": {
+          "error": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      },
+      "PartyJoinRequest": {
+        "type": "object",
+        "required": ["userId", "deviceId", "displayName"],
+        "properties": {
+          "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "deviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "avatarUrl": { "type": "string", "format": "uri", "nullable": true },
+          "maxMembers": { "type": "integer", "minimum": 2, "maximum": 10 },
+          "autoplayEnabled": { "type": "boolean" }
+        }
+      },
+      "PartyMember": {
+        "type": "object",
+        "properties": {
+          "memberId": { "type": "string" },
+          "userId": { "type": "string" },
+          "displayName": { "type": "string" },
+          "avatarUrl": { "type": "string", "nullable": true },
+          "isHost": { "type": "boolean" },
+          "connected": { "type": "boolean" },
+          "joinedAtMs": { "type": "integer", "format": "int64" },
+          "lastSeenMs": { "type": "integer", "format": "int64" }
+        }
+      },
+      "PartyPlayback": {
+        "type": "object",
+        "properties": {
+          "seq": { "type": "integer" },
+          "track": { "type": "object", "nullable": true, "additionalProperties": true },
+          "queueSeq": { "type": "integer" },
+          "queueIndex": { "type": "integer" },
+          "queueLength": { "type": "integer" },
+          "isPlaying": { "type": "boolean" },
+          "positionMs": { "type": "integer", "format": "int64" },
+          "anchorMs": { "type": "integer", "format": "int64" },
+          "effectivePositionMs": { "type": "integer", "format": "int64" },
+          "updatedBy": { "type": "string", "nullable": true },
+          "startedBy": { "type": "string", "nullable": true },
+          "startedByName": { "type": "string", "nullable": true },
+          "autoplayEnabled": { "type": "boolean" },
+          "updatedAtMs": { "type": "integer", "format": "int64" }
+        }
+      },
+      "PartyQueue": {
+        "type": "object",
+        "properties": {
+          "seq": { "type": "integer" },
+          "index": { "type": "integer" },
+          "items": { "type": "array", "items": { "type": "object", "additionalProperties": true } }
+        }
+      },
+      "PartySnapshot": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string" },
+          "createdAtMs": { "type": "integer", "format": "int64" },
+          "maxMembers": { "type": "integer" },
+          "hostOnlyControl": { "type": "boolean" },
+          "members": { "type": "array", "items": { "$ref": "#/components/schemas/PartyMember" } },
+          "playback": { "$ref": "#/components/schemas/PartyPlayback" },
+          "queue": { "$ref": "#/components/schemas/PartyQueue" },
+          "serverMs": { "type": "integer", "format": "int64" }
+        }
+      },
+      "PartyAuthResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string" },
+          "token": { "type": "string", "description": "Party bearer token; not a StreamXBot JWT." },
+          "you": { "$ref": "#/components/schemas/PartyMember" },
+          "party": { "$ref": "#/components/schemas/PartySnapshot" }
+        }
+      },
+      "PartyPreview": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string" },
+          "hostName": { "type": "string" },
+          "memberCount": { "type": "integer" },
+          "maxMembers": { "type": "integer" },
+          "isFull": { "type": "boolean" },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "displayName": { "type": "string" },
+                "avatarUrl": { "type": "string", "nullable": true },
+                "isHost": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "PresenceRequest": {
+        "type": "object",
+        "required": ["id", "platform", "open"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "platform": { "type": "string", "enum": ["android", "pc"] },
+          "open": { "type": "boolean" }
+        }
+      },
+      "PresenceResponse": {
+        "type": "object",
+        "properties": {
+          "intervalSec": { "type": "integer" }
+        }
+      },
+      "PartyLiveStats": {
+        "type": "object",
+        "properties": {
+          "online": { "type": "integer" },
+          "android": { "type": "integer" },
+          "pc": { "type": "integer" },
+          "updatedAt": { "type": "integer", "format": "int64" }
+        }
       }
     }
   },
@@ -46,6 +186,370 @@ const openAPISpecJSON = `{
         "summary": "Health Check",
         "description": "Returns server uptime, current time, Telegram client state, and real-time MongoDB connectivity status.",
         "responses": { "200": { "description": "Health status response" } }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Party Server Health Probe",
+        "description": "Lightweight health check used by StreamX clients before connecting to the listen-together server.",
+        "responses": {
+          "200": {
+            "description": "Party service is available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "serverMs": { "type": "integer", "format": "int64" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/time": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Party Server Clock",
+        "description": "Returns the party server clock in milliseconds for playback synchronization.",
+        "responses": {
+          "200": {
+            "description": "Server clock",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "serverMs": { "type": "integer", "format": "int64" } }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/parties": {
+      "post": {
+        "tags": ["Listen Together"],
+        "summary": "Create a Party",
+        "description": "Creates an in-memory listen-together room and makes the creator the host. Returns a party bearer token for REST and WebSocket authentication.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/PartyJoinRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Party created",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyAuthResponse" } }
+            }
+          },
+          "413": {
+            "description": "Request body too large",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "422": {
+            "description": "Invalid JSON or validation error",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "429": {
+            "description": "Create rate limit exceeded",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "503": {
+            "description": "Party server is full",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/parties/{code}": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Get Party Snapshot",
+        "description": "Returns the full authenticated party state, including members, playback, and queue.",
+        "security": [{ "partyBearer": [] }],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Six-character party code",
+            "schema": { "type": "string", "pattern": "^[0-9A-HJKMNP-Z]{6}$" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Party snapshot",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartySnapshot" } }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid party token",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/parties/{code}/join": {
+      "post": {
+        "tags": ["Listen Together"],
+        "summary": "Join a Party",
+        "description": "Joins an existing party and returns the caller's party bearer token and full party snapshot.",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Six-character party code",
+            "schema": { "type": "string", "pattern": "^[0-9A-HJKMNP-Z]{6}$" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/PartyJoinRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Joined party",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyAuthResponse" } }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "422": {
+            "description": "Invalid JSON or validation error",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "429": {
+            "description": "Join rate limit exceeded",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "503": {
+            "description": "Party is full",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/parties/{code}/preview": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Preview a Party",
+        "description": "Returns public invite information for a party without authentication.",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Six-character party code",
+            "schema": { "type": "string", "pattern": "^[0-9A-HJKMNP-Z]{6}$" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Party preview",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyPreview" } }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/parties/{code}/leave": {
+      "post": {
+        "tags": ["Listen Together"],
+        "summary": "Leave a Party",
+        "description": "Removes the authenticated member from the party and notifies remaining listeners over the WebSocket.",
+        "security": [{ "partyBearer": [] }],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Six-character party code",
+            "schema": { "type": "string", "pattern": "^[0-9A-HJKMNP-Z]{6}$" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Member left",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "ok": { "type": "boolean" } }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid party token",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "404": {
+            "description": "Party not found",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/presence": {
+      "post": {
+        "tags": ["Listen Together"],
+        "summary": "Report Open-App Presence",
+        "description": "Records a native app heartbeat for live listener counts. Requests that include an Origin header are rejected; browsers must not call this endpoint.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/PresenceRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Presence recorded",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PresenceResponse" } }
+            }
+          },
+          "403": {
+            "description": "Origin header is not accepted by the apps-only presence endpoint",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "422": {
+            "description": "Invalid JSON or validation error",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          },
+          "429": {
+            "description": "Presence rate limit exceeded",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/live": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Live Listener Counts",
+        "description": "Returns the current open-app counts reported through presence heartbeats. Public and cached for 15 seconds.",
+        "responses": {
+          "200": {
+            "description": "Live listener counts",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/PartyLiveStats" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/live/badge.svg": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Live Listener Badge",
+        "description": "Returns a shields-style SVG badge showing the current number of open StreamX apps.",
+        "responses": {
+          "200": {
+            "description": "SVG badge",
+            "content": {
+              "image/svg+xml": { "schema": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "/invite/{code}": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Party Invite Landing Page",
+        "description": "Returns the HTML invite page with a StreamX deep link for an active party.",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Six-character party code",
+            "schema": { "type": "string", "pattern": "^[0-9A-HJKMNP-Z]{6}$" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "HTML invite page", "content": { "text/html": { "schema": { "type": "string" } } } },
+          "400": { "description": "Invalid party code", "content": { "text/html": { "schema": { "type": "string" } } } },
+          "404": { "description": "Party is not active", "content": { "text/html": { "schema": { "type": "string" } } } }
+        }
+      }
+    },
+    "/ws/parties/{code}": {
+      "get": {
+        "tags": ["Listen Together"],
+        "summary": "Party WebSocket",
+        "description": "Upgrades to the listen-together WebSocket. Requires a party bearer token in the Authorization header. Browser clients must send an Origin listed in JAM_ALLOWED_ORIGINS; native clients normally send no Origin. Client frames include ping, sync, syncQueue, report, and control. Server frames include welcome, state, queue, members, pong, activity, error, and bye.",
+        "security": [{ "partyBearer": [] }],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "description": "Six-character party code",
+            "schema": { "type": "string", "pattern": "^[0-9A-HJKMNP-Z]{6}$" }
+          }
+        ],
+        "responses": {
+          "101": { "description": "Switching Protocols to WebSocket" },
+          "401": { "description": "Missing or invalid party token" },
+          "403": { "description": "Browser Origin is not allowed" },
+          "404": { "description": "Party not found" }
+        }
       }
     },
     "/tracks": {
